@@ -88,3 +88,75 @@ func TestUserAndRefreshTokenRepositories(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestTicketRepository(t *testing.T) {
+	ctx := context.Background()
+	db := newTestDB(t)
+	store := NewStore(db)
+	users := NewUserRepository(db)
+	cust, err := users.Create(ctx, model.User{Email: "it-cust@example.com", PasswordHash: "x", Role: model.RoleCustomer})
+	if err != nil {
+		t.Fatal(err)
+	}
+	staff, _ := users.Create(ctx, model.User{Email: "it-staff@example.com", PasswordHash: "x", Role: model.RoleStaff})
+
+	var ids []uint
+	for _, p := range []string{model.PriorityLow, model.PriorityUrgent, model.PriorityHigh} {
+		tk, err := store.Tickets().Create(ctx, model.Ticket{
+			CustomerID: cust.ID, Subject: "it " + p, Status: model.StatusOpen, Priority: p,
+			Category: model.CategoryGeneral, TriageStatus: model.TriagePending,
+		})
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		ids = append(ids, tk.ID)
+	}
+
+	queue, total, err := store.Tickets().List(ctx, service.TicketFilter{CustomerID: cust.ID, Queue: true, Page: 1, Limit: 10})
+	if err != nil || total != 3 {
+		t.Fatalf("List: %d, %v", total, err)
+	}
+	if queue[0].Priority != model.PriorityUrgent || queue[1].Priority != model.PriorityHigh || queue[2].Priority != model.PriorityLow {
+		t.Errorf("queue order = %s, %s, %s", queue[0].Priority, queue[1].Priority, queue[2].Priority)
+	}
+	page2, _, _ := store.Tickets().List(ctx, service.TicketFilter{CustomerID: cust.ID, Page: 2, Limit: 2})
+	if len(page2) != 1 || page2[0].ID != ids[0] {
+		t.Errorf("newest-first page 2 = %+v", page2)
+	}
+
+	tk, _ := store.Tickets().Get(ctx, ids[0])
+	now := time.Now()
+	tk.Status, tk.AssigneeID, tk.FirstResponseAt = model.StatusWaitingCustomer, &staff.ID, &now
+	if got, err := store.Tickets().Update(ctx, tk); err != nil || got.Status != model.StatusWaitingCustomer || got.AssigneeID == nil {
+		t.Errorf("Update() = %+v, %v", got, err)
+	}
+	if mine, n, _ := store.Tickets().List(ctx, service.TicketFilter{AssigneeID: staff.ID, Page: 1, Limit: 10}); n != 1 || mine[0].ID != ids[0] {
+		t.Errorf("assignee filter = %d tickets", n)
+	}
+	if _, err := store.Tickets().Update(ctx, model.Ticket{ID: 0, Status: model.StatusOpen, Priority: model.PriorityLow, Category: model.CategoryGeneral, TriageStatus: model.TriagePending}); !errors.Is(err, service.ErrNotFound) {
+		t.Errorf("Update(missing): %v", err)
+	}
+
+	_, _ = store.Tickets().AddMessage(ctx, model.Message{TicketID: ids[0], AuthorID: cust.ID, Body: "public"})
+	_, _ = store.Tickets().AddMessage(ctx, model.Message{TicketID: ids[0], AuthorID: staff.ID, Body: "secret", Internal: true})
+	if pub, _ := store.Tickets().Messages(ctx, ids[0], false); len(pub) != 1 || pub[0].Body != "public" {
+		t.Errorf("public messages = %+v", pub)
+	}
+	if all, _ := store.Tickets().Messages(ctx, ids[0], true); len(all) != 2 {
+		t.Errorf("all messages = %d", len(all))
+	}
+
+	// A failed transaction keeps nothing.
+	err = store.Transaction(ctx, func(tx service.Store) error {
+		if _, err := tx.Tickets().AddMessage(ctx, model.Message{TicketID: ids[1], AuthorID: cust.ID, Body: "rolled back"}); err != nil {
+			return err
+		}
+		return errors.New("boom")
+	})
+	if err == nil {
+		t.Fatal("want the transaction error")
+	}
+	if msgs, _ := store.Tickets().Messages(ctx, ids[1], true); len(msgs) != 0 {
+		t.Errorf("rolled-back message was kept: %+v", msgs)
+	}
+}

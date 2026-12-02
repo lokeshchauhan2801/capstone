@@ -24,6 +24,7 @@ type testServer struct {
 	t      *testing.T
 	router *gin.Engine
 	users  *fake.UserRepo
+	store  *fake.Store
 	auth   *service.AuthService
 }
 
@@ -46,11 +47,16 @@ func newTestRouter(t *testing.T, opts ...option) *testServer {
 	for _, o := range opts {
 		o(&cfg)
 	}
-	r, err := handler.NewRouter(cfg, handler.Services{Auth: auth, Users: service.NewUserService(users)})
+	store := fake.NewStore()
+	r, err := handler.NewRouter(cfg, handler.Services{
+		Auth:    auth,
+		Users:   service.NewUserService(users),
+		Tickets: service.NewTicketService(store, users, nil),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &testServer{t: t, router: r, users: users, auth: auth}
+	return &testServer{t: t, router: r, users: users, store: store, auth: auth}
 }
 
 // do sends a request and returns the recorder. token may be empty.

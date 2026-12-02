@@ -14,8 +14,9 @@ import (
 
 // Services are the services the router needs.
 type Services struct {
-	Auth  *service.AuthService
-	Users *service.UserService
+	Auth    *service.AuthService
+	Users   *service.UserService
+	Tickets *service.TicketService
 }
 
 // RouterConfig holds the HTTP settings.
@@ -80,6 +81,16 @@ func NewRouter(cfg RouterConfig, s Services) (*gin.Engine, error) {
 	v1.POST("/auth/refresh", auth.refresh)
 	v1.POST("/auth/logout", auth.logout)
 	loggedIn.GET("/auth/me", auth.me)
+
+	staff := loggedIn.Group("", middleware.RequireRole(model.RoleStaff, model.RoleAdmin))
+	customer := loggedIn.Group("", middleware.RequireRole(model.RoleCustomer))
+
+	tickets := NewTicketHandler(s.Tickets)
+	customer.POST("/tickets", tickets.create)
+	loggedIn.GET("/tickets", tickets.list)
+	loggedIn.GET("/tickets/:id", tickets.get)
+	loggedIn.POST("/tickets/:id/messages", tickets.reply)
+	staff.PATCH("/tickets/:id", tickets.update)
 
 	adm := NewAdminHandler(s.Users)
 	admin.GET("/users", adm.listUsers)

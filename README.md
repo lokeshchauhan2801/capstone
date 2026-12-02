@@ -7,7 +7,7 @@ milestone per branch.
 ## Status
 
 - [x] Milestone 1 — foundation and accounts
-- [ ] Milestone 2 — tickets and conversation
+- [x] Milestone 2 — tickets and conversation
 - [ ] Milestone 3 — knowledge base and the triage agent
 - [ ] Milestone 4 — background triage and review
 - [ ] Milestone 5 — production finish and submission
@@ -45,9 +45,37 @@ role. The seed admin comes from `ADMIN_EMAIL` / `ADMIN_PASSWORD` and is created
 | `POST` | `/api/v1/auth/refresh` | public | rotate tokens |
 | `POST` | `/api/v1/auth/logout` | public | revoke a refresh token |
 | `GET` | `/api/v1/auth/me` | logged in | current user |
+| `POST` | `/api/v1/tickets` | customer | raise a ticket (`subject`, `body`) → `201` |
+| `GET` | `/api/v1/tickets` | logged in | customers: own tickets, newest first; staff: the queue, urgent first then oldest. Filters `status`, `priority`, `category`, `assignee=me`, `page`, `limit` (max 100) |
+| `GET` | `/api/v1/tickets/:id` | owner or staff | ticket with messages; internal notes hidden from customers |
+| `POST` | `/api/v1/tickets/:id/messages` | owner or staff | reply; staff may send `"internal": true` |
+| `PATCH` | `/api/v1/tickets/:id` | staff | `status`, `priority`, `category`, `assignee_id` (0 unassigns) |
 | `GET` | `/api/v1/admin/users` | admin | list users |
 | `PATCH` | `/api/v1/admin/users/:id/role` | admin | change role |
 | `GET` | `/healthz`, `/readyz` | public | health checks |
+
+## Tickets
+
+- **Statuses:** `open` → `in_progress` → `waiting_customer` → `resolved` →
+  `closed`. Staff may move between them as below; `closed` is final.
+
+  | From | Staff may set |
+  |---|---|
+  | `open` | `in_progress`, `waiting_customer`, `resolved`, `closed` |
+  | `in_progress` | `open`, `waiting_customer`, `resolved`, `closed` |
+  | `waiting_customer` | `open`, `in_progress`, `resolved`, `closed` |
+  | `resolved` | `open`, `closed` |
+  | `closed` | — |
+
+- **Replies change the status:** a public staff reply sets `waiting_customer`
+  (and `first_response_at` the first time); a customer reply to a
+  `waiting_customer` or `resolved` ticket reopens it (`open`); internal notes
+  never change it; a `closed` ticket takes no replies (`409`).
+- **Privacy:** customers only ever see their own tickets. Another customer's
+  ticket returns `404`, exactly like a missing ID, so IDs leak nothing.
+  Internal notes and triage fields are never sent to customers.
+- **Priorities:** `urgent`, `high`, `medium` (default), `low`.
+  **Categories:** `billing`, `technical`, `account`, `general` (default).
 
 ## Tests
 

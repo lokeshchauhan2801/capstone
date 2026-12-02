@@ -81,7 +81,11 @@ func run(cfg config.Config, log *zap.Logger) error {
 		LoginRateLimit:     5,
 		Logger:             log,
 		Ready:              sqlDB.PingContext,
-	}, handler.Services{Auth: authSvc, Users: userSvc})
+	}, handler.Services{
+		Auth:    authSvc,
+		Users:   userSvc,
+		Tickets: service.NewTicketService(repository.NewStore(db), users, nil),
+	})
 	if err != nil {
 		return err
 	}

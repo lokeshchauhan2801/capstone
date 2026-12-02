@@ -86,3 +86,37 @@ func TestTokenRepoContract(t *testing.T) {
 		t.Errorf("DeleteByHash(missing): %v, want nil", err)
 	}
 }
+
+func TestStoreContract(t *testing.T) {
+	ctx := context.Background()
+	s := NewStore()
+	var _ service.Store = s
+
+	if _, err := s.Tickets().Get(ctx, 1); !errors.Is(err, service.ErrNotFound) {
+		t.Errorf("Get(missing): %v", err)
+	}
+	if _, err := s.Tickets().Update(ctx, model.Ticket{ID: 1}); !errors.Is(err, service.ErrNotFound) {
+		t.Errorf("Update(missing): %v", err)
+	}
+	if _, err := s.Tickets().AddMessage(ctx, model.Message{TicketID: 1}); !errors.Is(err, service.ErrNotFound) {
+		t.Errorf("AddMessage(missing ticket): %v", err)
+	}
+
+	tk, _ := s.Tickets().Create(ctx, model.Ticket{CustomerID: 7, Subject: "s", Priority: model.PriorityLow})
+	err := s.Transaction(ctx, func(tx service.Store) error {
+		_, _ = tx.Tickets().AddMessage(ctx, model.Message{TicketID: tk.ID, Body: "x"})
+		return errors.New("rollback")
+	})
+	if err == nil {
+		t.Fatal("want error")
+	}
+	if msgs, _ := s.Tickets().Messages(ctx, tk.ID, true); len(msgs) != 0 {
+		t.Errorf("rollback kept %d messages", len(msgs))
+	}
+
+	tk.Subject = "changed"
+	updated, _ := s.Tickets().Update(ctx, tk)
+	if updated.Subject != "s" || updated.CustomerID != 7 {
+		t.Errorf("Update changed immutable fields: %+v", updated)
+	}
+}
