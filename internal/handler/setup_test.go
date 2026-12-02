@@ -52,6 +52,7 @@ func newTestRouter(t *testing.T, opts ...option) *testServer {
 		Auth:    auth,
 		Users:   service.NewUserService(users),
 		Tickets: service.NewTicketService(store, users, nil),
+		KB:      service.NewKBService(fake.NewKBRepo()),
 	})
 	if err != nil {
 		t.Fatal(err)

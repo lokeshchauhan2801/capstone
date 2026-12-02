@@ -160,3 +160,60 @@ func TestTicketRepository(t *testing.T) {
 		t.Errorf("rolled-back message was kept: %+v", msgs)
 	}
 }
+
+func TestKBFullTextSearch(t *testing.T) {
+	ctx := context.Background()
+	repo := NewKBRepository(newTestDB(t))
+
+	pw, err := repo.Create(ctx, model.KBArticle{Title: "Resetting your password", Body: "Click forgot password on the login page."})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	refund, _ := repo.Create(ctx, model.KBArticle{Title: "Refunds", Body: "If you were charged twice, refunds take five days. Your password is not needed."})
+
+	// Stemming: "reset" matches "Resetting"; title matches rank first.
+	hits, err := repo.Search(ctx, "reset passwords", 5)
+	if err != nil || len(hits) != 1 || hits[0].ID != pw.ID {
+		t.Errorf("Search(reset passwords) = %+v, %v", hits, err)
+	}
+	hits, _ = repo.Search(ctx, "password", 5)
+	if len(hits) != 2 || hits[0].ID != pw.ID {
+		t.Errorf("ranking = %+v", hits)
+	}
+	if hits, _ = repo.Search(ctx, "charged -password", 5); len(hits) != 0 {
+		t.Errorf("websearch negation ignored: %+v", hits)
+	}
+	if hits, _ = repo.Search(ctx, "'; DROP TABLE kb_articles;--", 5); len(hits) != 0 {
+		t.Errorf("injection text matched: %+v", hits)
+	}
+	if _, err := repo.Get(ctx, refund.ID); err != nil {
+		t.Errorf("table damaged: %v", err)
+	}
+
+	// The GIN index exists.
+	var n int64
+	repo.db.Raw(`SELECT count(*) FROM pg_indexes WHERE tablename = 'kb_articles' AND indexdef ILIKE '%USING gin%'`).Scan(&n)
+	if n != 1 {
+		t.Errorf("GIN index missing")
+	}
+
+	pw.Title = "Password help"
+	if got, err := repo.Update(ctx, pw); err != nil || got.Title != "Password help" {
+		t.Errorf("Update() = %+v, %v", got, err)
+	}
+	if hits, _ = repo.Search(ctx, "help", 5); len(hits) != 1 {
+		t.Errorf("search column not regenerated after update: %+v", hits)
+	}
+	if _, err := repo.Update(ctx, model.KBArticle{ID: 0, Title: "x", Body: "y"}); !errors.Is(err, service.ErrNotFound) {
+		t.Errorf("Update(missing): %v", err)
+	}
+	if all, _ := repo.List(ctx); len(all) < 2 {
+		t.Errorf("List() = %d", len(all))
+	}
+	if err := repo.Delete(ctx, pw.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Delete(ctx, pw.ID); !errors.Is(err, service.ErrNotFound) {
+		t.Errorf("Delete(missing): %v", err)
+	}
+}

@@ -120,3 +120,40 @@ func TestStoreContract(t *testing.T) {
 		t.Errorf("Update changed immutable fields: %+v", updated)
 	}
 }
+
+func TestKBRepoContract(t *testing.T) {
+	ctx := context.Background()
+	r := NewKBRepo()
+	var _ service.KBRepository = r
+	a, _ := r.Create(ctx, model.KBArticle{Title: "Reset your password", Body: "Use the forgot password link."})
+	_, _ = r.Create(ctx, model.KBArticle{Title: "Refunds", Body: "Refunds take 5 days; password not needed."})
+
+	if hits, _ := r.Search(ctx, "PASSWORD", 10); len(hits) != 2 || hits[0].ID != a.ID {
+		t.Errorf("Search ranks title matches first: %+v", hits)
+	}
+	if hits, _ := r.Search(ctx, "password refunds", 10); len(hits) != 1 {
+		t.Errorf("all words must match: %+v", hits)
+	}
+	if hits, _ := r.Search(ctx, "password", 1); len(hits) != 1 {
+		t.Errorf("limit ignored: %d", len(hits))
+	}
+	if all, _ := r.List(ctx); len(all) != 2 || all[0].Title != "Refunds" {
+		t.Errorf("List() = %+v", all)
+	}
+	a.Title = "New"
+	if got, err := r.Update(ctx, a); err != nil || got.Title != "New" {
+		t.Errorf("Update() = %+v, %v", got, err)
+	}
+	if _, err := r.Update(ctx, model.KBArticle{ID: 99}); !errors.Is(err, service.ErrNotFound) {
+		t.Errorf("Update(missing): %v", err)
+	}
+	if err := r.Delete(ctx, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Get(ctx, a.ID); !errors.Is(err, service.ErrNotFound) {
+		t.Errorf("Get after delete: %v", err)
+	}
+	if err := r.Delete(ctx, a.ID); !errors.Is(err, service.ErrNotFound) {
+		t.Errorf("Delete(missing): %v", err)
+	}
+}

@@ -85,6 +85,7 @@ func run(cfg config.Config, log *zap.Logger) error {
 		Auth:    authSvc,
 		Users:   userSvc,
 		Tickets: service.NewTicketService(repository.NewStore(db), users, nil),
+		KB:      service.NewKBService(repository.NewKBRepository(db)),
 	})
 	if err != nil {
 		return err

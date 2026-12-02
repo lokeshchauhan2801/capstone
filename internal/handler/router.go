@@ -17,6 +17,7 @@ type Services struct {
 	Auth    *service.AuthService
 	Users   *service.UserService
 	Tickets *service.TicketService
+	KB      *service.KBService
 }
 
 // RouterConfig holds the HTTP settings.
@@ -74,6 +75,8 @@ func NewRouter(cfg RouterConfig, s Services) (*gin.Engine, error) {
 	v1 := r.Group("/api/v1")
 	loggedIn := v1.Group("", middleware.AuthRequired(s.Auth))
 	admin := loggedIn.Group("/admin", middleware.RequireRole(model.RoleAdmin))
+	// KB writes live at /api/v1/kb but are admin-only.
+	kbAdmin := loggedIn.Group("", middleware.RequireRole(model.RoleAdmin))
 
 	auth := NewAuthHandler(s.Auth, s.Users)
 	v1.POST("/auth/register", auth.register)
@@ -91,6 +94,13 @@ func NewRouter(cfg RouterConfig, s Services) (*gin.Engine, error) {
 	loggedIn.GET("/tickets/:id", tickets.get)
 	loggedIn.POST("/tickets/:id/messages", tickets.reply)
 	staff.PATCH("/tickets/:id", tickets.update)
+
+	kb := NewKBHandler(s.KB)
+	staff.GET("/kb", kb.list)
+	staff.GET("/kb/:id", kb.get)
+	kbAdmin.POST("/kb", kb.create)
+	kbAdmin.PUT("/kb/:id", kb.update)
+	kbAdmin.DELETE("/kb/:id", kb.delete)
 
 	adm := NewAdminHandler(s.Users)
 	admin.GET("/users", adm.listUsers)
