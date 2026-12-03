@@ -217,3 +217,74 @@ func TestKBFullTextSearch(t *testing.T) {
 		t.Errorf("Delete(missing): %v", err)
 	}
 }
+
+func TestDraftsTriageAndStats(t *testing.T) {
+	ctx := context.Background()
+	db := newTestDB(t)
+	store := NewStore(db)
+	users := NewUserRepository(db)
+	cust, _ := users.Create(ctx, model.User{Email: "it-drafts@example.com", PasswordHash: "x", Role: model.RoleCustomer})
+	staff, _ := users.Create(ctx, model.User{Email: "it-drafts-staff@example.com", PasswordHash: "x", Role: model.RoleStaff})
+	tk, err := store.Tickets().Create(ctx, model.Ticket{CustomerID: cust.ID, Subject: "it drafts", Status: model.StatusOpen,
+		Priority: model.PriorityMedium, Category: model.CategoryGeneral, TriageStatus: model.TriageRunning})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ids, err := store.Tickets().NeedingTriage(ctx)
+	if err != nil || !containsID(ids, tk.ID) {
+		t.Errorf("NeedingTriage() = %v, %v; want it to include the interrupted ticket", ids, err)
+	}
+	if err := store.Tickets().SetTriageStatus(ctx, tk.ID, model.TriageDone, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Tickets().SetTriageStatus(ctx, 0, model.TriageDone, ""); !errors.Is(err, service.ErrNotFound) {
+		t.Errorf("SetTriageStatus(missing): %v", err)
+	}
+
+	if _, err := store.Drafts().Latest(ctx, tk.ID); !errors.Is(err, service.ErrNotFound) {
+		t.Errorf("Latest(none): %v", err)
+	}
+	first, err := store.Drafts().Create(ctx, model.AIDraft{TicketID: tk.ID, Category: "billing", Priority: "high", Reply: "r1", Status: model.DraftPending})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Drafts().SupersedePending(ctx, tk.ID); err != nil {
+		t.Fatal(err)
+	}
+	second, _ := store.Drafts().Create(ctx, model.AIDraft{TicketID: tk.ID, Category: "billing", Priority: "high", Reply: "r2", Status: model.DraftPending})
+	latest, _ := store.Drafts().Latest(ctx, tk.ID)
+	if latest.ID != second.ID || latest.ID == first.ID {
+		t.Errorf("Latest() = %d", latest.ID)
+	}
+	now := time.Now()
+	latest.Status, latest.ReviewedBy, latest.ReviewedAt = model.DraftApproved, &staff.ID, &now
+	if got, err := store.Drafts().Update(ctx, latest); err != nil || got.Status != model.DraftApproved || got.ReviewedBy == nil {
+		t.Errorf("Update() = %+v, %v", got, err)
+	}
+	if _, err := store.Drafts().Update(ctx, model.AIDraft{ID: 0}); !errors.Is(err, service.ErrNotFound) {
+		t.Errorf("Update(missing): %v", err)
+	}
+
+	tk, _ = store.Tickets().Get(ctx, tk.ID)
+	answered := tk.CreatedAt.Add(90 * time.Second)
+	tk.FirstResponseAt = &answered
+	_, _ = store.Tickets().Update(ctx, tk)
+
+	st, err := store.Stats(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.TicketsByStatus[model.StatusOpen] < 1 || st.DraftsByStatus[model.DraftSuperseded] < 1 || st.DraftApprovalRate == nil || st.AvgFirstResponse == nil {
+		t.Errorf("Stats() = %+v", st)
+	}
+}
+
+func containsID(ids []uint, id uint) bool {
+	for _, v := range ids {
+		if v == id {
+			return true
+		}
+	}
+	return false
+}

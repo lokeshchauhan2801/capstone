@@ -1,16 +1,21 @@
 package handler_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/lokeshchauhan2801/capstone/internal/fake"
 	"github.com/lokeshchauhan2801/capstone/internal/handler"
+	"github.com/lokeshchauhan2801/capstone/internal/model"
 	"github.com/lokeshchauhan2801/capstone/internal/service"
+	"github.com/lokeshchauhan2801/capstone/internal/triage"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -48,11 +53,23 @@ func newTestRouter(t *testing.T, opts ...option) *testServer {
 		o(&cfg)
 	}
 	store := fake.NewStore()
+	// A real worker pool with a fake runner: drafts appear in the
+	// background just as they do with a real model.
+	pool := triage.NewPool(store, triage.RunnerFunc(func(_ context.Context, tk model.Ticket, _ []model.Message) (triage.Draft, error) {
+		if strings.Contains(tk.Subject, "fail") {
+			return triage.Draft{}, errors.New("llm status 500: model crashed")
+		}
+		return triage.Draft{Category: "billing", Priority: "high", Reply: "We will refund the extra charge.", Summary: "double charge", Steps: 2}, nil
+	}), triage.PoolConfig{Workers: 2, Timeout: time.Second, Model: "test-model"}, nil)
+	pool.Start()
+	t.Cleanup(func() { _ = pool.Stop(context.Background()) })
+
 	r, err := handler.NewRouter(cfg, handler.Services{
 		Auth:    auth,
 		Users:   service.NewUserService(users),
-		Tickets: service.NewTicketService(store, users, nil),
+		Tickets: service.NewTicketService(store, users, pool),
 		KB:      service.NewKBService(fake.NewKBRepo()),
+		Drafts:  service.NewDraftService(store, pool),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -149,5 +166,17 @@ func (s *testServer) run(t *testing.T, cases []tc) {
 				t.Errorf("error body = %+v, want code %q with message and details", e, c.wantErr)
 			}
 		})
+	}
+}
+
+// waitFor polls until cond is true or fails the test after 2 seconds.
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }

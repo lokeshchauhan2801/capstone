@@ -18,6 +18,7 @@ type Services struct {
 	Users   *service.UserService
 	Tickets *service.TicketService
 	KB      *service.KBService
+	Drafts  *service.DraftService
 }
 
 // RouterConfig holds the HTTP settings.
@@ -94,6 +95,13 @@ func NewRouter(cfg RouterConfig, s Services) (*gin.Engine, error) {
 	loggedIn.GET("/tickets/:id", tickets.get)
 	loggedIn.POST("/tickets/:id/messages", tickets.reply)
 	staff.PATCH("/tickets/:id", tickets.update)
+
+	drafts := NewDraftHandler(s.Drafts)
+	staff.GET("/tickets/:id/ai-draft", drafts.latest)
+	staff.POST("/tickets/:id/ai-draft/approve", drafts.approve)
+	staff.POST("/tickets/:id/ai-draft/reject", drafts.reject)
+	staff.POST("/tickets/:id/triage", drafts.rerun)
+	admin.GET("/stats", drafts.stats)
 
 	kb := NewKBHandler(s.KB)
 	staff.GET("/kb", kb.list)

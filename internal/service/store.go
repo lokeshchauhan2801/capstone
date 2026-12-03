@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"time"
 
 	"github.com/lokeshchauhan2801/capstone/internal/model"
 )
@@ -26,6 +27,35 @@ type TicketRepository interface {
 	Update(ctx context.Context, t model.Ticket) (model.Ticket, error)
 	AddMessage(ctx context.Context, m model.Message) (model.Message, error)
 	Messages(ctx context.Context, ticketID uint, includeInternal bool) ([]model.Message, error)
+	// NeedingTriage returns IDs of tickets whose triage is pending or was
+	// running when the server stopped, oldest first.
+	NeedingTriage(ctx context.Context) ([]uint, error)
+	// SetTriageStatus changes only the triage columns, so it never
+	// overwrites changes staff made while the agent was running.
+	SetTriageStatus(ctx context.Context, id uint, status, errMsg string) error
+}
+
+// DraftRepository stores AI drafts. Latest returns ErrNotFound when a
+// ticket has no draft.
+type DraftRepository interface {
+	Create(ctx context.Context, d model.AIDraft) (model.AIDraft, error)
+	Latest(ctx context.Context, ticketID uint) (model.AIDraft, error)
+	Update(ctx context.Context, d model.AIDraft) (model.AIDraft, error)
+	// SupersedePending marks the ticket's pending drafts superseded.
+	SupersedePending(ctx context.Context, ticketID uint) error
+}
+
+// Stats are the admin dashboard numbers.
+type Stats struct {
+	TicketsByStatus map[string]int64
+	// AvgFirstResponse is the mean time from ticket creation to the first
+	// public staff reply, over tickets that have one; nil if none do.
+	AvgFirstResponse *time.Duration
+	DraftsByStatus   map[string]int64
+	// DraftApprovalRate is approved / (approved + rejected); nil if no draft
+	// has been reviewed yet.
+	DraftApprovalRate *float64
+	TriageFailed      int64
 }
 
 // Store gives access to the repositories that must change together, and
@@ -33,5 +63,7 @@ type TicketRepository interface {
 // nothing it wrote is kept.
 type Store interface {
 	Tickets() TicketRepository
+	Drafts() DraftRepository
+	Stats(ctx context.Context) (Stats, error)
 	Transaction(ctx context.Context, fn func(tx Store) error) error
 }

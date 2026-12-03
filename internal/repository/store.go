@@ -18,6 +18,9 @@ func NewStore(db *gorm.DB) *Store {
 }
 
 func (s *Store) Tickets() service.TicketRepository { return &TicketRepository{db: s.db} }
+func (s *Store) Drafts() service.DraftRepository   { return &DraftRepository{db: s.db} }
+
+func (s *Store) Stats(ctx context.Context) (service.Stats, error) { return stats(ctx, s.db) }
 
 // Transaction runs fn in a database transaction. Repositories taken from
 // the tx Store use that transaction; any error rolls everything back.

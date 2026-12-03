@@ -157,3 +157,44 @@ func TestKBRepoContract(t *testing.T) {
 		t.Errorf("Delete(missing): %v", err)
 	}
 }
+
+func TestDraftsAndStatsContract(t *testing.T) {
+	ctx := context.Background()
+	s := NewStore()
+	if _, err := s.Drafts().Create(ctx, model.AIDraft{TicketID: 1}); !errors.Is(err, service.ErrNotFound) {
+		t.Errorf("Create for missing ticket: %v", err)
+	}
+	tk, _ := s.Tickets().Create(ctx, model.Ticket{Status: model.StatusOpen, TriageStatus: model.TriagePending})
+	done, _ := s.Tickets().Create(ctx, model.Ticket{Status: model.StatusOpen, TriageStatus: model.TriageDone})
+
+	if ids, _ := s.Tickets().NeedingTriage(ctx); len(ids) != 1 || ids[0] != tk.ID {
+		t.Errorf("NeedingTriage() = %v", ids)
+	}
+	if err := s.Tickets().SetTriageStatus(ctx, 99, model.TriageDone, ""); !errors.Is(err, service.ErrNotFound) {
+		t.Errorf("SetTriageStatus(missing): %v", err)
+	}
+	_ = s.Tickets().SetTriageStatus(ctx, done.ID, model.TriageFailed, "boom")
+
+	if _, err := s.Drafts().Latest(ctx, tk.ID); !errors.Is(err, service.ErrNotFound) {
+		t.Errorf("Latest(none): %v", err)
+	}
+	first, _ := s.Drafts().Create(ctx, model.AIDraft{TicketID: tk.ID, Status: model.DraftPending})
+	_ = s.Drafts().SupersedePending(ctx, tk.ID)
+	second, _ := s.Drafts().Create(ctx, model.AIDraft{TicketID: tk.ID, Status: model.DraftPending})
+	if latest, _ := s.Drafts().Latest(ctx, tk.ID); latest.ID != second.ID {
+		t.Errorf("Latest() = %d, want %d", latest.ID, second.ID)
+	}
+	second.Status = model.DraftApproved
+	if got, err := s.Drafts().Update(ctx, second); err != nil || got.Status != model.DraftApproved || got.TicketID != tk.ID {
+		t.Errorf("Update() = %+v, %v", got, err)
+	}
+	if _, err := s.Drafts().Update(ctx, model.AIDraft{ID: 99}); !errors.Is(err, service.ErrNotFound) {
+		t.Errorf("Update(missing): %v", err)
+	}
+
+	st, _ := s.Stats(ctx)
+	if st.DraftsByStatus[model.DraftSuperseded] != 1 || st.DraftsByStatus[model.DraftApproved] != 1 ||
+		st.DraftApprovalRate == nil || *st.DraftApprovalRate != 1 || st.TriageFailed != 1 || st.TicketsByStatus[model.StatusOpen] != 2 {
+		t.Errorf("Stats() = %+v (first draft %d)", st, first.ID)
+	}
+}

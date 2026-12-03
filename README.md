@@ -9,7 +9,7 @@ milestone per branch.
 - [x] Milestone 1 — foundation and accounts
 - [x] Milestone 2 — tickets and conversation
 - [x] Milestone 3 — knowledge base and the triage agent
-- [ ] Milestone 4 — background triage and review
+- [x] Milestone 4 — background triage and review
 - [ ] Milestone 5 — production finish and submission
 
 ## Run locally
@@ -50,11 +50,16 @@ role. The seed admin comes from `ADMIN_EMAIL` / `ADMIN_PASSWORD` and is created
 | `GET` | `/api/v1/tickets/:id` | owner or staff | ticket with messages; internal notes hidden from customers |
 | `POST` | `/api/v1/tickets/:id/messages` | owner or staff | reply; staff may send `"internal": true` |
 | `PATCH` | `/api/v1/tickets/:id` | staff | `status`, `priority`, `category`, `assignee_id` (0 unassigns) |
+| `GET` | `/api/v1/tickets/:id/ai-draft` | staff | latest AI draft |
+| `POST` | `/api/v1/tickets/:id/ai-draft/approve` | staff | optional `{"reply": "edited"}`; posts it as the staff member, applies category and priority, sets `waiting_customer` |
+| `POST` | `/api/v1/tickets/:id/ai-draft/reject` | staff | mark rejected; optional `{"reason": "..."}` |
+| `POST` | `/api/v1/tickets/:id/triage` | staff | re-run triage (e.g. after a failure) → `202` |
 | `GET` | `/api/v1/kb` | staff | list articles, or full-text search with `?q=` |
 | `GET` | `/api/v1/kb/:id` | staff | one article |
 | `POST`, `PUT`, `DELETE` | `/api/v1/kb`, `/api/v1/kb/:id` | admin | write articles |
 | `GET` | `/api/v1/admin/users` | admin | list users |
 | `PATCH` | `/api/v1/admin/users/:id/role` | admin | change role |
+| `GET` | `/api/v1/admin/stats` | admin | tickets by status, average first-response time, draft approval rate, failed triages |
 | `GET` | `/healthz`, `/readyz` | public | health checks |
 
 ## Tickets
@@ -114,6 +119,29 @@ Try it on one real ticket with Ollama:
 ollama pull llama3.1:8b
 go run ./cmd/triage -ticket 1     # prints the draft as JSON; saves nothing
 ```
+
+### Background triage and review
+
+```
+POST /tickets ──► ticket + first message saved (one transaction), triage_status = pending
+     │            response 201 at once
+     └─► pool.Enqueue(id) ──► worker: running → agent (search_kb … submit_draft)
+                                   ├─ ok:   AIDraft (pending) saved, older pending drafts superseded, triage done
+                                   └─ fail: triage failed + reason (visible to staff; re-run with POST /triage)
+staff: GET ai-draft ──► approve (one transaction: message as staff + category/priority + waiting_customer
+                                 + draft approved) or reject
+```
+
+- **The agent never replies on its own.** Workers only save drafts and set
+  `triage_status`; they never add messages or change status, priority or
+  category. The only path from a draft to the customer is
+  `DraftService.Approve`, behind `RequireRole(staff, admin)`.
+- **No lost tickets.** The database is the source of truth: a ticket stays
+  `pending` until a worker finishes it. On start-up, and every minute,
+  `Resume` re-queues every `pending` ticket and any left `running` by a
+  crash. A full queue only delays a ticket; it never drops it.
+- **Shutdown:** the HTTP server stops first, then the pool waits up to
+  10 seconds for running triages.
 
 The agent tests use a scripted fake LLM (`internal/ai/aitest`) and the client
 tests an `httptest` server, so they are fast, offline and deterministic.
