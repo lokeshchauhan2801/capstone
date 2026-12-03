@@ -1,0 +1,85 @@
+# docker compose up --build
+#
+# Starts PostgreSQL, Ollama (and pulls the model once), then the API on
+# http://localhost:8080. Settings come from .env if it exists; the defaults
+# below are for a local demo only.
+name: helpdesk-ai
+
+x-app-env: &app-env
+  DATABASE_URL: postgres://helpdesk:helpdesk@postgres:5432/helpdesk?sslmode=disable
+  # Inside Compose the LLM is reached by service name, never localhost, so
+  # this ignores LLM_BASE_URL from .env (that one is for `go run`). For a
+  # hosted API set DOCKER_LLM_BASE_URL, e.g. https://api.openai.com/v1.
+  LLM_BASE_URL: ${DOCKER_LLM_BASE_URL:-http://ollama:11434/v1}
+  LLM_API_KEY: ${LLM_API_KEY:-}
+  LLM_MODEL: ${LLM_MODEL:-llama3.1:8b}
+  JWT_SECRET: ${JWT_SECRET:-local-demo-secret-change-me-0123456789abcdef}
+  APP_ENV: ${APP_ENV:-production}
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
+  ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@example.com}
+  ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin-password}
+  TRIAGE_WORKERS: ${TRIAGE_WORKERS:-2}
+  TRIAGE_TIMEOUT: ${TRIAGE_TIMEOUT:-120s}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: helpdesk
+      POSTGRES_PASSWORD: helpdesk
+      POSTGRES_DB: helpdesk
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U helpdesk -d helpdesk"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  ollama:
+    image: ollama/ollama:0.5.7
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  # Pulls the model once (about 5 GB for llama3.1:8b; later runs are instant).
+  ollama-pull:
+    image: ollama/ollama:0.5.7
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["ollama", "pull", "${LLM_MODEL:-llama3.1:8b}"]
+    depends_on:
+      ollama:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build: .
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      <<: *app-env
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ollama-pull:
+        condition: service_completed_successfully
+    # SIGTERM triggers graceful shutdown; give it the full 10 s plus margin.
+    stop_grace_period: 15s
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  ollama:
