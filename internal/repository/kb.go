@@ -6,6 +6,7 @@ import (
 	"github.com/lokeshchauhan2801/capstone/internal/model"
 	"github.com/lokeshchauhan2801/capstone/internal/service"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // KBRepository stores knowledge-base articles in PostgreSQL.
@@ -33,7 +34,10 @@ func (r *KBRepository) Search(ctx context.Context, query string, limit int) ([]m
 	var out []model.KBArticle
 	err := r.db.WithContext(ctx).Select(articleColumns).
 		Where("search @@ websearch_to_tsquery('english', ?)", query).
-		Order(gorm.Expr("ts_rank(search, websearch_to_tsquery('english', ?)) DESC, id", query)).
+		Order(clause.OrderBy{Expression: clause.Expr{
+			SQL:  "ts_rank(search, websearch_to_tsquery('english', ?)) DESC, id",
+			Vars: []any{query},
+		}}).
 		Limit(limit).Find(&out).Error
 	return out, err
 }
@@ -53,7 +57,7 @@ func (r *KBRepository) Create(ctx context.Context, a model.KBArticle) (model.KBA
 }
 
 func (r *KBRepository) Update(ctx context.Context, a model.KBArticle) (model.KBArticle, error) {
-	res := r.db.WithContext(ctx).Model(&model.KBArticle{ID: a.ID}).
+	res := r.db.WithContext(ctx).Model(&model.KBArticle{}).Where("id = ?", a.ID).
 		Updates(map[string]any{"title": a.Title, "body": a.Body})
 	if res.Error != nil {
 		return model.KBArticle{}, res.Error

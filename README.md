@@ -269,7 +269,7 @@ go test -coverprofile=cover.out ./... && go tool cover -func=cover.out | tail -1
 | HTTP | `httptest` against the real router and middleware, success and failure cases for every endpoint, plus the full ticket → draft → approve flow with a real worker pool |
 | agent | scripted fake LLM: happy path, bad category corrected, missing draft, runaway loop; client against an `httptest` server |
 | worker pool | resume after restart, no duplicates, full queue, stop waits for running work |
-| repositories | integration tests against real PostgreSQL: migrations, queue order, full-text search and GIN index, transactions, `DELETE … RETURNING` |
+| repositories | SQL checks without a database (GORM dry run: ranking, WHERE clauses, queue order) plus integration tests against real PostgreSQL: migrations, full-text search and GIN index, transactions, `DELETE … RETURNING` |
 
 Integration tests run when `TEST_DATABASE_URL` is set (e.g.
 `postgres://helpdesk:helpdesk@localhost:5432/helpdesk?sslmode=disable` with

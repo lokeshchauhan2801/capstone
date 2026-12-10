@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"database/sql"
 	"time"
 
 	"github.com/lokeshchauhan2801/capstone/internal/model"
@@ -26,7 +27,7 @@ func (r *DraftRepository) Latest(ctx context.Context, ticketID uint) (model.AIDr
 }
 
 func (r *DraftRepository) Update(ctx context.Context, d model.AIDraft) (model.AIDraft, error) {
-	res := r.db.WithContext(ctx).Model(&model.AIDraft{ID: d.ID}).Updates(map[string]any{
+	res := r.db.WithContext(ctx).Model(&model.AIDraft{}).Where("id = ?", d.ID).Updates(map[string]any{
 		"reply":         d.Reply,
 		"status":        d.Status,
 		"edited":        d.Edited,
@@ -89,13 +90,13 @@ func stats(ctx context.Context, db *gorm.DB) (service.Stats, error) {
 		out.DraftApprovalRate = &rate
 	}
 
-	var avg *float64
+	var avg sql.NullFloat64
 	if err := db.Model(&model.Ticket{}).Where("first_response_at IS NOT NULL").
-		Select("AVG(EXTRACT(EPOCH FROM first_response_at - created_at))").Scan(&avg).Error; err != nil {
+		Select("AVG(EXTRACT(EPOCH FROM first_response_at - created_at))::float8").Row().Scan(&avg); err != nil {
 		return out, err
 	}
-	if avg != nil {
-		d := time.Duration(*avg * float64(time.Second))
+	if avg.Valid {
+		d := time.Duration(avg.Float64 * float64(time.Second))
 		out.AvgFirstResponse = &d
 	}
 	err := db.Model(&model.Ticket{}).Where("triage_status = ?", model.TriageFailed).Count(&out.TriageFailed).Error
@@ -103,7 +104,7 @@ func stats(ctx context.Context, db *gorm.DB) (service.Stats, error) {
 }
 
 func (r *TicketRepository) SetTriageStatus(ctx context.Context, id uint, status, errMsg string) error {
-	res := r.db.WithContext(ctx).Model(&model.Ticket{ID: id}).
+	res := r.db.WithContext(ctx).Model(&model.Ticket{}).Where("id = ?", id).
 		Updates(map[string]any{"triage_status": status, "triage_error": errMsg})
 	if res.Error != nil {
 		return res.Error

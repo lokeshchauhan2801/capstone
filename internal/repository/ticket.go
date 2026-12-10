@@ -29,6 +29,22 @@ func (r *TicketRepository) Get(ctx context.Context, id uint) (model.Ticket, erro
 }
 
 func (r *TicketRepository) List(ctx context.Context, f service.TicketFilter) ([]model.Ticket, int64, error) {
+	var total int64
+	if err := r.filtered(ctx, f).Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	order := "created_at DESC, id DESC"
+	if f.Queue {
+		order = queueOrder
+	}
+	var tickets []model.Ticket
+	err := r.filtered(ctx, f).Order(order).Offset((f.Page - 1) * f.Limit).Limit(f.Limit).Find(&tickets).Error
+	return tickets, total, err
+}
+
+// filtered returns a fresh query with the filter's conditions, so Count and
+// Find never share (and mutate) one statement.
+func (r *TicketRepository) filtered(ctx context.Context, f service.TicketFilter) *gorm.DB {
 	q := r.db.WithContext(ctx).Model(&model.Ticket{})
 	if f.CustomerID != 0 {
 		q = q.Where("customer_id = ?", f.CustomerID)
@@ -45,23 +61,12 @@ func (r *TicketRepository) List(ctx context.Context, f service.TicketFilter) ([]
 	if f.Category != "" {
 		q = q.Where("category = ?", f.Category)
 	}
-
-	var total int64
-	if err := q.Count(&total).Error; err != nil {
-		return nil, 0, err
-	}
-	order := "created_at DESC, id DESC"
-	if f.Queue {
-		order = queueOrder
-	}
-	var tickets []model.Ticket
-	err := q.Order(order).Offset((f.Page - 1) * f.Limit).Limit(f.Limit).Find(&tickets).Error
-	return tickets, total, err
+	return q
 }
 
 // Update saves the fields a ticket can change after it is created.
 func (r *TicketRepository) Update(ctx context.Context, t model.Ticket) (model.Ticket, error) {
-	res := r.db.WithContext(ctx).Model(&model.Ticket{ID: t.ID}).Updates(map[string]any{
+	res := r.db.WithContext(ctx).Model(&model.Ticket{}).Where("id = ?", t.ID).Updates(map[string]any{
 		"status":            t.Status,
 		"priority":          t.Priority,
 		"category":          t.Category,
